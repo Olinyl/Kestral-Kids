@@ -32,6 +32,15 @@ export function previewBibAssignment(seed, attendance, input) {
   return { number, label: `${Number(groupNumber)}-${String(number).padStart(3, '0')}` };
 }
 
+// Only mutate the unique attendance row for the visible lesson day. Undated
+// rows belong to the original one-day fictional fixture; never pick a past or
+// future record, and fail closed if more than one record matches.
+export function previewAttendanceFor(seed, childId) {
+  const matches = seed.attendance.filter(item => String(item.childId) === String(childId) &&
+    (!item.lessonDate || item.lessonDate === seed.lessonDate));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export function createOperations(root, seed, {onChange,alerts}) {
   let role = 'desk', tab = 'Roster', query = '', groupFilter = '', statusFilter = 'all', programFilter = 'all', page = 0, opener;
   const pageSize = 25;
@@ -85,7 +94,7 @@ export function createOperations(root, seed, {onChange,alerts}) {
         if(alert.active!==false&&status!=='found'&&alert.source==='Instructor')notify(`Missing-child report for ${alert.childName||'a child'} · ${alert.lastSeenPlace||'Review alert details'}`,'desk');
       }
       if(previous&&previous!=='found'&&status==='found'){
-        const attendance=seed.attendance.find(row=>String(row.childId)===String(alert.childId));
+        const attendance=previewAttendanceFor(seed, alert.childId);
         const group=seed.groups.find(item=>item.id===attendance?.groupId);
         if(group?.instructorId==='demo-instructor-01')notify(`${alert.childName||'A child'} was marked found by ${alert.foundBy||'staff'}.`,'instructor');
         notify(`${alert.childName||'A child'} was marked found by ${alert.foundBy||'staff'}.`,'desk');
@@ -200,7 +209,7 @@ export function createOperations(root, seed, {onChange,alerts}) {
     show(row.displayName, body, trigger, allowInline);
     if (role === 'desk') get('desk-report-missing')?.addEventListener('click',()=>radio(row,'desk-missing'));
     if (role === 'desk') get('record-bib-return')?.addEventListener('click', () => {
-      const attendance = seed.attendance.find(item => item.childId === row.childId);
+      const attendance = previewAttendanceFor(seed, row.childId);
       if (!attendance?.release || attendance.bibReturned !== false) return;
       attendance.bibReturned = true;
       attendance.bibReturnedAt = new Date().toISOString();
@@ -209,8 +218,8 @@ export function createOperations(root, seed, {onChange,alerts}) {
     });
     if(role==='instructor') activeHost.querySelector('#checkin-form')?.addEventListener('submit',event=>{
       event.preventDefault();
-      const attendance=seed.attendance.find(item=>item.childId===row.childId);
-      if(!attendance||row.status!=='checked_in'||row.release)return;
+      const attendance=previewAttendanceFor(seed, row.childId);
+      if(!attendance||attendance.status!=='checked_in'||attendance.release)return;
       attendance.clothing=`${value('checkin-jacket')} jacket, ${value('checkin-helmet')} helmet${value('checkin-clothing-notes')?`; ${value('checkin-clothing-notes')}`:''}`;
       attendance.equipment=get('checkin-equipment').value.trim();
       onChange();close();render('instructor',tab);
@@ -222,12 +231,13 @@ export function createOperations(root, seed, {onChange,alerts}) {
       ? `<p class="o-note"><strong>${e(row.displayName)}</strong> · ${e(row.group?.label || 'Group not recorded')}</p><form id="checkin-form" class="o-checkin-form">${field('checkin-bib','Number on the physical bib',physicalBibNumber(row.bib) ?? '')}<p data-testid="checkin-bib-label" aria-live="polite"></p><p class="o-form-error" role="alert" data-testid="checkin-bib-error" hidden></p>${colorSelect('checkin-jacket','Jacket colour',clothingColor(row.clothing,'jacket'))}${colorSelect('checkin-helmet','Helmet colour',clothingColor(row.clothing,'helmet'))}<label class="o-clothing-notes">Other clothing details (optional)<textarea data-testid="checkin-clothing-notes" rows="2" placeholder="Patterns, logos, or other details"></textarea></label><label class="o-clothing-notes">Skis, poles, and other equipment (optional)<textarea data-testid="checkin-equipment" rows="2" placeholder="Describe equipment the child has today">${e(row.equipment || '')}</textarea></label><p class="o-note">Confirm the child’s clothing and equipment for today.</p>${row.consentStatus !== 'complete' ? '<p class="o-warning">Guardian consent is required before check-in. Ask the guardian to complete consent; staff cannot override it.</p>' : ''}</form>`
       : `<p class="o-note"><strong>${e(row.displayName)}</strong> · ${e(row.group?.label || 'Group not recorded')}</p><form id="pickup-form"><p>Check the adult's identity against today's authorization before releasing the child.</p><label>Authorized adult<select data-testid="pickup-adult" required><option value="">Choose an adult</option>${activeAdults(row).map((adult,index)=>`<option value="${index}">${e(adult.name)} — ${e(adult.relationship)}</option>`).join('')}</select></label>${field('pickup-staff','Verifying staff')}<label>Bib return<select data-testid="pickup-bib-return" required><option value="">Choose return status</option><option value="returned">Returned</option><option value="outstanding">Not returned</option></select></label><label class="o-checkbox"><input type="checkbox" data-testid="pickup-verified" required> I checked this adult's identity and authorization.</label><p class="o-note">An unlisted adult cannot collect this child. Ask the director to resolve authorization.</p>${!activeAdults(row).length ? '<p class="o-warning">No authorized pickup adults are on file. Ask the director to resolve this before release.</p>' : ''}</form>`;
     show(checkin ? 'Check in child' : 'Release child', body, trigger, false, 'attendance');
-    if (checkin) get('checkin-save').disabled = row.consentStatus !== 'complete';
-    else get('pickup-save').disabled = row.status !== 'checked_in' || Boolean(row.release) || !activeAdults(row).length || Boolean(activePatrolAlert(row));
+    if (checkin) get('checkin-save').disabled = row.consentStatus !== 'complete' || !previewAttendanceFor(seed, row.childId);
+    else get('pickup-save').disabled = row.status !== 'checked_in' || Boolean(row.release) || !activeAdults(row).length || Boolean(activePatrolAlert(row)) || !previewAttendanceFor(seed, row.childId);
     const form = activeHost.querySelector(checkin ? '#checkin-form' : '#pickup-form');
     if (checkin) {
       const updateBibLabel = () => {
-        const assignment = previewBibAssignment(seed, seed.attendance.find(item => item.childId === row.childId) ?? row, value('checkin-bib'));
+        const attendance = previewAttendanceFor(seed, row.childId);
+        const assignment = attendance ? previewBibAssignment(seed, attendance, value('checkin-bib')) : {};
         get('checkin-bib-label').textContent = assignment.label ? 'Staff bib label: ' + assignment.label : '';
         get('checkin-bib-error').hidden = true;
       };
@@ -238,7 +248,7 @@ export function createOperations(root, seed, {onChange,alerts}) {
     }
     form.addEventListener('submit', event => {
       event.preventDefault();
-      const attendance = seed.attendance.find(item=>item.childId===row.childId);
+      const attendance = previewAttendanceFor(seed, row.childId);
       if (!attendance) return;
       if (checkin) {
         const child = seed.children.find(item=>item.id===row.childId);
