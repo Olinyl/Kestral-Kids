@@ -60,7 +60,7 @@ export function createGuardian(root, seed, {onChange = () => {}} = {}) {
       });
       const pickup=template.content.querySelector('.g-tags');
       pickup.className='g-authorized-adults';
-      pickup.previousElementSibling.textContent='Add each person with their relationship.';
+      pickup.previousElementSibling.textContent='Add each person with their relationship. Optional start and end dates limit when they can collect your child; both dates are inclusive.';
       pickup.innerHTML=`<div class="g-authorized-entry"><label>Adult name<input data-pickup-name placeholder="Full name"></label><label>Relationship<select data-pickup-relationship>${relationshipOptions()}</select></label><button type="button" class="d-button" data-pickup-add>Add</button></div><div class="g-authorized-list" data-pickup-list aria-live="polite"></div>`;
       const formTemplate=template.content.querySelector('.g-form');
       consentDialog.innerHTML=`<form class="g-dialog-form g-form"><header class="d-dialog-heading"><div><p>Consent form</p><h2 id="guardian-consent-title">${esc(child.displayName)}</h2></div><button type="button" class="d-close" aria-label="Close consent form">×</button></header><div class="d-dialog-body"><div class="g-form-content">${formTemplate.innerHTML}</div></div><footer class="d-dialog-footer"><div><button type="button" class="d-button g-clear">Clear</button><button class="d-button d-primary" type="submit">${child.consentStatus==='complete'?'Save changes':'Submit consent'}</button></div></footer></form>`;
@@ -71,7 +71,10 @@ export function createGuardian(root, seed, {onChange = () => {}} = {}) {
     const addPickupAdult = (name, relationship, saved) => {
       const row = document.createElement('div');
       row.className = 'g-authorized-row';
-      row.innerHTML = `<span><strong>${esc(name)}</strong><small>${esc(relationship || 'Relationship not recorded')}</small></span><button type="button" class="d-button" aria-label="Remove ${esc(name)}">Remove</button>`;
+      row.dataset.testid = 'guardian-pickup-row';
+      row.setAttribute('role','group');
+      row.setAttribute('aria-label',name+' pickup permission');
+      row.innerHTML = `<span><strong>${esc(name)}</strong><small>${esc(relationship || 'Relationship not recorded')}</small></span><button type="button" class="d-button" aria-label="Remove ${esc(name)}">Remove</button><div class="g-pickup-dates"><label>Authorized from (optional)<input type="date" data-testid="guardian-pickup-from" value="${esc(saved?.validFrom || '')}"></label><label>Authorized until (optional)<input type="date" data-testid="guardian-pickup-until" value="${esc(saved?.validUntil || '')}"></label></div>`;
       pickupRecords.set(row, saved ? {...saved} : {name, relationship});
       row.querySelector('button').onclick = () => row.remove();
       pickupList.append(row);
@@ -94,7 +97,7 @@ export function createGuardian(root, seed, {onChange = () => {}} = {}) {
     for(const adult of child.pickupAdults||[]) addPickupAdult(adult.name,adult.relationship,adult);
     form.noValidate=true;
     const today=new Date();
-    const dateInput=form.querySelector('input[type=date]');
+    const dateInput=form.elements.namedItem('consentDate');
     if(dateInput && !dateInput.value) dateInput.value=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
     form.addEventListener('input',event=>{
       event.target.classList.remove('g-invalid');
@@ -112,11 +115,20 @@ export function createGuardian(root, seed, {onChange = () => {}} = {}) {
         if(contact.some(Boolean)&&!contact.every(Boolean)){errors.push(`Finish all details for emergency contact ${index+1}.`);contacts[index].querySelectorAll('input,select').forEach((input,i)=>{if(!contact[i])mark(input);});}
         if(contact[1]&&!phoneValid(contact[1])){errors.push(`Enter a valid phone number for emergency contact ${index+1}.`);mark(contacts[index].querySelectorAll('input')[1]);}
       }
-      const conditions=form.querySelector('textarea[placeholder="List medical conditions"]'),medications=form.querySelector('textarea[placeholder="List medications and where each is kept"]'),allergies=form.querySelector('input[placeholder="List allergies or enter none"]'),signature=form.querySelector('input[placeholder="Type full name"]'),date=form.querySelector('input[type=date]');
+      const conditions=form.querySelector('textarea[placeholder="List medical conditions"]'),medications=form.querySelector('textarea[placeholder="List medications and where each is kept"]'),allergies=form.querySelector('input[placeholder="List allergies or enter none"]'),signature=form.querySelector('input[placeholder="Type full name"]'),date=form.elements.namedItem('consentDate');
       if(!conditions.value.trim()){errors.push('Enter medical conditions or write “None”.');mark(conditions);}
       if(!medications.value.trim()){errors.push('Enter medications and where they are kept, or write “None”.');mark(medications);}
       if(!allergies.value.trim()){errors.push('Enter allergies or write “None”.');mark(allergies);}
       if(!pickupList.children.length){errors.push('Add at least one authorized pickup adult.');mark(form.querySelector('.g-authorized-adults'));}
+      const pickupAdults=[...pickupList.querySelectorAll('.g-authorized-row')].map(row=>{
+        const from=row.querySelector('[data-testid="guardian-pickup-from"]'),until=row.querySelector('[data-testid="guardian-pickup-until"]');
+        const adult={...pickupRecords.get(row),validFrom:from.value,validUntil:until.value};
+        if(adult.validFrom&&adult.validUntil&&adult.validUntil<adult.validFrom){
+          errors.push(`Pickup end date must be on or after its start date for ${adult.name}.`);
+          mark(from);mark(until);
+        }
+        return adult;
+      });
       if(signature && !signature.value.trim()){errors.push('Enter your signature.');mark(signature);}
       if(date && !date.value){errors.push('Enter the signature date.');mark(date);}
       form.querySelectorAll('[data-required-check]').forEach(input=>{if(!input.checked){errors.push('Confirm both required statements.');mark(input);}});
@@ -127,7 +139,7 @@ export function createGuardian(root, seed, {onChange = () => {}} = {}) {
         const input=form.elements.namedItem(name);
         child[name]=input.type==='checkbox'?input.checked:input.type==='tel'?formatPhone(input.value):input.value.trim();
       }
-      child.pickupAdults=[...pickupList.querySelectorAll('.g-authorized-row')].map(row=>pickupRecords.get(row));
+      child.pickupAdults=pickupAdults;
       child.pickup=child.pickupAdults.map(adult=>adult.name).join('; ');
       child.consentStatus='complete';child.consentUpdatedAt=new Date().toISOString().slice(0,10);child.medicalStatus=medicalStatusFromDetails(child);onChange();consentDialog.close();render('My children');
     };
